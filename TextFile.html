@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Move + Jump</title>
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: #0b0f17;
+      color: #e6e6e6;
+      display: grid;
+      place-items: center;
+      user-select: none;
+    }
+
+    .wrap { width: min(720px, 92vw); }
+    .hint { opacity: 0.8; font-size: 14px; margin: 0 0 10px; }
+
+    .game {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: linear-gradient(#0f1730, #0b0f17);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      touch-action: none;
+    }
+
+    .ground {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 18px;
+      height: 6px;
+      background: rgba(255,255,255,0.22);
+      border-radius: 999px;
+      margin: 0 18px;
+    }
+
+    .player {
+      position: absolute;
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      background: #7cf7c5;
+      box-shadow: 0 10px 20px rgba(124,247,197,0.25);
+      will-change: transform;
+      transform: translate3d(0,0,0);
+    }
+
+    .toast {
+      position: absolute;
+      left: 18px;
+      top: 18px;
+      font-size: 13px;
+      opacity: 0.8;
+      background: rgba(0,0,0,0.25);
+      border: 1px solid rgba(255,255,255,0.12);
+      padding: 8px 10px;
+      border-radius: 10px;
+      backdrop-filter: blur(6px);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <p class="hint">Move: <b>← →</b> (A/D). Jump: <b>↑</b> (W/Space). Crouch: <b>↓</b> (S).</p>
+
+    <div class="game" id="game" role="application" aria-label="Move and jump demo">
+      <div class="toast">← → move • ↑ jump • ↓ crouch</div>
+      <div class="ground"></div>
+      <div class="player" id="player"></div>
+    </div>
+  </div>
+
+  <script>
+    const game = document.getElementById("game");
+    const player = document.getElementById("player");
+
+    // Sizes
+    const playerW = 44;
+    const playerH = 44;
+    const groundLineBottom = 18; // .ground bottom
+    const groundThickness = 6;
+    const groundOffset = 24; // player "bottom" when on ground (matches earlier feel)
+    // We'll treat "ground" as y=0, and render with bottom = groundOffset + y
+
+    // Physics
+    const gravity = -2200;      // px/s^2 (y+ is up)
+    const jumpVel = 900;        // px/s
+    const moveSpeed = 320;      // px/s
+    const crouchSpeedFactor = 0.55;
+
+    // State
+    let x = 72;  // px from left inside game
+    let y = 0;   // height above ground
+    let vy = 0;
+    let onGround = true;
+
+    const keys = new Set();
+
+    function jump() {
+      if (!onGround) return;
+      onGround = false;
+      vy = jumpVel;
+    }
+
+    function isDown(code) {
+      return keys.has(code);
+    }
+
+    // Keyboard
+    window.addEventListener("keydown", (e) => {
+      const code = e.code;
+      if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].includes(code)) e.preventDefault();
+      keys.add(code);
+
+      if (!e.repeat && (code === "ArrowUp" || code === "KeyW" || code === "Space")) {
+        jump();
+      }
+    }, { passive: false });
+
+    window.addEventListener("keyup", (e) => {
+      keys.delete(e.code);
+    });
+
+    // Keep bounds updated if resized
+    function gameRect() {
+      return game.getBoundingClientRect();
+    }
+
+    // Animation
+    let last = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.033, (now - last) / 1000);
+      last = now;
+
+      // Horizontal movement
+      const crouching = isDown("ArrowDown") || isDown("KeyS");
+      const speed = moveSpeed * (crouching ? crouchSpeedFactor : 1);
+
+      let dir = 0;
+      if (isDown("ArrowLeft") || isDown("KeyA")) dir -= 1;
+      if (isDown("ArrowRight") || isDown("KeyD")) dir += 1;
+
+      x += dir * speed * dt;
+
+      // Vertical physics (jump + gravity)
+      if (!onGround) {
+        vy += gravity * dt;
+        y += vy * dt;
+
+        if (y <= 0) {
+          y = 0;
+          vy = 0;
+          onGround = true;
+        }
+      }
+
+      // Bounds (stay inside play area)
+      const r = gameRect();
+      const padding = 18; // match .ground margin visually
+      const minX = padding;
+      const maxX = r.width - padding - playerW;
+
+      if (x < minX) x = minX;
+      if (x > maxX) x = maxX;
+
+      // Render: use transform for smoothness
+      const visualH = crouching ? playerH * 0.65 : playerH;
+      const squashY = crouching ? 0.65 : 1;
+
+      // Use bottom positioning via translateY: compute bottom in px
+      const bottomPx = groundOffset + y;
+
+      player.style.width = playerW + "px";
+      player.style.height = visualH + "px";
+      player.style.borderRadius = crouching ? "12px" : "10px";
+      player.style.transform = `translate3d(${x}px, ${-(bottomPx)}px, 0) scaleY(${squashY})`;
+
+      // Position reference: set from bottom-left using absolute with bottom=0 and left=0
+      // (we'll do that once)
+      requestAnimationFrame(tick);
+    }
+
+    // Anchor player to bottom-left origin (we use transform from there)
+    player.style.left = "0px";
+    player.style.bottom = "0px";
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
